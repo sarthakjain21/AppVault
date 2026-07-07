@@ -1,0 +1,83 @@
+spring:
+  application:
+    name: digital-wallet
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:wallet_db}
+    username: ${DB_USER:wallet}
+    password: ${DB_PASSWORD:wallet}
+    hikari:
+      maximum-pool-size: 20          # sized ~ (2 * cores) + spindle; tune under load
+      minimum-idle: 5
+      connection-timeout: 3000       # fail fast instead of queueing forever
+      leak-detection-threshold: 10000
+
+  jpa:
+    hibernate:
+      ddl-auto: validate             # Flyway owns the schema; Hibernate only validates
+    open-in-view: false              # avoid lazy-loading in the view layer / conn hogging
+    properties:
+      hibernate:
+        jdbc.batch_size: 25
+        order_inserts: true
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+  cache:
+    type: redis
+    redis:
+      time-to-live: 10m
+      cache-null-values: false
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all                      # durability: wait for ISR replicas
+      properties:
+        enable.idempotence: true     # exactly-once per partition on the producer side
+    consumer:
+      group-id: wallet-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "com.wallet.*"
+      enable-auto-commit: false      # commit offsets only after successful processing
+    listener:
+      ack-mode: record
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:c2VjcmV0LWtleS1mb3ItZGV2LW9ubHktY2hhbmdlLWluLXByb2QtMTIzNDU2Nzg=}
+    access-token-ttl-seconds: 900          # 15 min: short-lived, revocation window is small
+    refresh-token-ttl-seconds: 1209600     # 14 days: stored server-side, revocable
+  rate-limit:
+    requests-per-minute: 60
+    auth-requests-per-minute: 10
+  payment:
+    processing-timeout-seconds: 30
+    max-retries: 3
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      show-details: when-authorized
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{traceId}] %logger{36} - %msg%n"
+  level:
+    com.wallet: DEBUG
